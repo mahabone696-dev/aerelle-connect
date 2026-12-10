@@ -79,10 +79,33 @@ signing input. Connect caps accepted lifetimes at 600s, pins `iss=aerelle` and
    }
    ```
 
-## Entitlement — the one thing to settle
+## Entitlement — the settled model
 
-`premium` is not modelled in Aerelle yet. Both `index.ts` and Connect's route
-carry a `TODO(entitlement)`: pick the canonical source (a `plan` field on the
-studio doc, a billing/subscription document, or a Firebase custom claim), then
-update the single read in each place. The callable currently reads
-`studios/{sid}.plan === "premium"` (or `connect.plan`) as a placeholder.
+`studios/{sid}.plan ∈ {"free","premium"}` is the **canonical source of truth**,
+and it is **server-write-only**: see `firestore.rules.snippet`, which lets an
+owner read their plan but never set it to `premium` — only a trusted backend
+(a billing/Stripe webhook or an admin Cloud Function via the Admin SDK) may
+write it. That closes the self-grant hole.
+
+The flow end to end:
+
+1. `mintConnectToken` reads `studios/{sid}.plan`, refuses non-premium, and
+   stamps `premium: true` into the short-lived token.
+2. Connect's `/auth/handoff` verifies the token and **caches** the plan in its
+   `aerelle_links` table (migration `070`), written only by the service role
+   from the signed claims — never by the user.
+3. Premium-gated Connect routes call `requirePremium()`
+   (`src/lib/auth/entitlement.ts`), which reads that cache and returns HTTP 402
+   when the account isn't premium. The session lasts hours, so routes check the
+   table rather than the one-time token.
+4. Each handoff refreshes the cached plan, so a downgrade propagates on the
+   owner's next login.
+
+**Two things still to wire when you productionise billing:**
+
+- Set `studios/{sid}.plan = "premium"` from your real subscription event
+  (Stripe webhook → admin write). Until then, set it by hand in the Firebase
+  console to test the flow.
+- *(Optional, for instant downgrades)* an Aerelle→Connect webhook that updates
+  `aerelle_links.plan` out of band, instead of waiting for the next login. The
+  `aerelle_user_id` index on that table exists for exactly this lookup.

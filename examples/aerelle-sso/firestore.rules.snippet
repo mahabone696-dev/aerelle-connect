@@ -1,0 +1,43 @@
+// ============================================================
+// Aerelle firestore.rules — entitlement guard (reference snippet)
+//
+// Merge this into the existing `match /studios/{sid}` block in the
+// Aerelle app's firestore.rules. It makes `plan` the canonical source
+// of truth for Connect entitlement AND server-write-only, so a studio
+// owner can read their plan but can never set it to "premium"
+// themselves — only a trusted backend (a billing/Stripe webhook or an
+// admin Cloud Function using the Admin SDK, which bypasses rules) may
+// write it.
+//
+// Without this guard, any owner who can write their studio doc could
+// grant themselves premium. With it, the only path to premium is a
+// real subscription event your backend trusts.
+// ============================================================
+
+// Assumes these helpers already exist in firestore.rules:
+//   isOwner(sid)  — caller is in studios/{sid}.ownerUids
+//   isStaff(sid)  — caller has any role at the studio
+//   changed()     — request.resource.data.diff(resource.data).affectedKeys()
+
+match /studios/{sid} {
+  // Reads unchanged — owners/staff (and link-holders, per existing rules)
+  // can see the studio, `plan` included.
+
+  // UPDATE: whatever your current owner-edit rule allows, PLUS the
+  // invariant that `plan` is never changed by a client write. The owner
+  // edits profile/settings as before; `plan` stays whatever the backend
+  // last set. `!('plan' in changed())` holds true both when plan is
+  // absent from the write and when it's written with its current value.
+  allow update: if isOwner(sid)
+                && !('plan' in changed());
+
+  // CREATE: a studio is born on the free plan. Reject any client attempt
+  // to create it already premium.
+  allow create: if isOwner(sid)
+                && (!('plan' in request.resource.data)
+                    || request.resource.data.plan == 'free');
+
+  // There is deliberately no client rule that permits writing
+  // plan == 'premium'. That transition happens only via the Admin SDK
+  // (service account), which is not subject to these rules.
+}

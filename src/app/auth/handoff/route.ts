@@ -18,6 +18,8 @@ import { createClient } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/auth/admin-client";
 import { verifyHandoffToken } from "@/lib/auth/sso-handoff";
 import { DEFAULT_NEXT_PATH, LOGIN_PATH } from "@/lib/auth/callback";
+import { resolveProfileAccountId } from "@/lib/auth/session-user";
+import { planFromPremiumClaim, upsertAerelleLink } from "@/lib/auth/entitlement";
 
 export const runtime = "nodejs";
 // Never cache an auth exchange.
@@ -60,20 +62,13 @@ export async function GET(request: Request): Promise<NextResponse> {
 
   // ---- Find or create the Connect user -------------------------------
   // Creating an auth user fires the `handle_new_user` trigger, which
-  // bootstraps the account + owner profile (see migration 017). We stash
-  // the Aerelle linkage in user_metadata so later syncs can match.
-  //
-  // TODO(entitlement): persist (aerelle_user_id, studio_id, plan) in a
-  // dedicated `aerelle_links` table via a new migration, and refresh the
-  // premium flag on each handoff, rather than trusting user_metadata.
+  // bootstraps the account + owner profile (see migration 017). The
+  // Aerelle linkage + entitlement are persisted below in `aerelle_links`
+  // (migration 070), not in user_metadata.
   const createRes = await admin.auth.admin.createUser({
     email,
     email_confirm: true,
-    user_metadata: {
-      full_name: claims.name ?? "",
-      aerelle_user_id: claims.sub,
-      aerelle_studio_id: claims.studioId ?? null,
-    },
+    user_metadata: { full_name: claims.name ?? "" },
   });
 
   if (createRes.error) {
@@ -111,6 +106,30 @@ export async function GET(request: Request): Promise<NextResponse> {
   if (verifyRes.error) {
     console.error("[auth/handoff] verifyOtp failed:", verifyRes.error);
     return redirect(request, `${LOGIN_PATH}?error=link_invalid`);
+  }
+
+  // ---- Persist the link + entitlement -------------------------------
+  // Cache the studio's plan in `aerelle_links` so premium-gated routes
+  // can check it for the life of this session (see entitlement.ts). The
+  // row is service-role-written, from the Aerelle-signed claims — never
+  // by the user. A failed refresh doesn't block login: the session is
+  // valid, and premium routes simply read the user as free until the
+  // next handoff retries the upsert.
+  const linkedUserId = verifyRes.data.user?.id;
+  if (linkedUserId) {
+    const accountId = await resolveProfileAccountId(supabase, linkedUserId);
+    if (accountId) {
+      const err = await upsertAerelleLink(admin, {
+        userId: linkedUserId,
+        accountId,
+        aerelleUserId: claims.sub,
+        studioId: claims.studioId ?? null,
+        plan: planFromPremiumClaim(claims.premium),
+      });
+      if (err) console.error("[auth/handoff] entitlement upsert failed:", err);
+    } else {
+      console.error("[auth/handoff] no account_id for user", linkedUserId);
+    }
   }
 
   // Session cookies are now set by the SSR client. Land in the CRM.

@@ -76,12 +76,11 @@ export const mintConnectToken = onCall(
       );
     }
 
-    // Entitlement gate. Premium isn't modelled in Aerelle yet, so this
-    // reads a `plan` field off the studio doc as a placeholder.
-    // TODO(entitlement): settle the canonical source — a `plan` field, a
-    // billing/subscription doc, or a custom claim — and update this one
-    // read. Connect re-checks the `premium` claim on its side, so a
-    // downgrade between mint and landing is still caught there.
+    // Entitlement gate. `studios/{sid}.plan` is the canonical source of
+    // truth (see firestore.rules.snippet: it is server-write-only, so an
+    // owner cannot self-grant premium). Connect caches this plan in its
+    // `aerelle_links` table on handoff and re-checks it per request, so a
+    // downgrade after mint is caught on the next login.
     const premium = studio.plan === "premium" || studio.connect?.plan === "premium";
     if (!premium) {
       throw new HttpsError(
