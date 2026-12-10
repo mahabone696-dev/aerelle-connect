@@ -4,6 +4,7 @@ import {
   requireRole,
   toErrorResponse,
 } from '@/lib/auth/account'
+import { requirePremium } from '@/lib/auth/entitlement'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { loadEmbeddingsKey } from '@/lib/ai/config'
 import { ingestDocument, type IngestResult } from '@/lib/ai/knowledge'
@@ -45,6 +46,12 @@ export async function GET(_request: Request, { params }: Params) {
 export async function PATCH(request: Request, { params }: Params) {
   try {
     const { supabase, accountId, userId } = await requireRole('admin')
+    // Premium gate: the AI assistant is an Aerelle Connect premium feature.
+    // Returns 402 when the studio isn't premium; runs after the role check so
+    // non-members still get 401/403 first. See src/lib/auth/entitlement.ts.
+    const premium = await requirePremium(supabase, userId)
+    if (!premium.ok) return premium.response
+
     const limit = checkRateLimit(`ai-kb:${userId}`, RATE_LIMITS.adminAction)
     if (!limit.success) return rateLimitResponse(limit)
 

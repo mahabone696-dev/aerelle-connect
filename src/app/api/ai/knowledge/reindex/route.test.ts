@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({
   docs: [] as { id: string; content: string }[],
   corrupt: false,
   ingest: vi.fn(),
+  premium: true,
 }))
 
 vi.mock('next/server', () => ({
@@ -40,6 +41,19 @@ vi.mock('@/lib/ai/config', () => ({
 
 vi.mock('@/lib/ai/knowledge', () => ({ ingestDocument: h.ingest }))
 
+vi.mock('@/lib/auth/entitlement', () => ({
+  requirePremium: async () =>
+    h.premium
+      ? {
+          ok: true,
+          entitlement: { plan: 'premium', premium: true, studioId: null, aerelleUserId: null },
+        }
+      : {
+          ok: false,
+          response: { body: { error: 'premium_required', code: 'premium_required' }, status: 402 },
+        },
+}))
+
 import { POST } from './route'
 import { __resetRateLimitForTests } from '@/lib/rate-limit'
 
@@ -49,6 +63,7 @@ function reindex() {
 
 beforeEach(() => {
   __resetRateLimitForTests()
+  h.premium = true
   h.corrupt = false
   h.docs = [
     { id: 'doc-1', content: 'one' },
@@ -61,6 +76,13 @@ beforeEach(() => {
 })
 
 describe('POST /api/ai/knowledge/reindex', () => {
+  it('returns 402 when the studio is not premium', async () => {
+    h.premium = false
+    const res = await reindex()
+    expect(res.status).toBe(402)
+    expect(h.ingest).not.toHaveBeenCalled()
+  })
+
   it('reindexes every document', async () => {
     const res = await reindex()
     expect(res.body).toEqual({

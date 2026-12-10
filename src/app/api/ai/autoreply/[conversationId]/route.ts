@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
+import { requirePremium } from '@/lib/auth/entitlement'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { getT } from '@/lib/i18n/translate'
 
@@ -30,6 +31,12 @@ type Params = { params: Promise<{ conversationId: string }> }
 export async function POST(request: Request, { params }: Params) {
   try {
     const { supabase, accountId, userId } = await requireRole('agent')
+    // Premium gate: the AI assistant is an Aerelle Connect premium feature.
+    // Returns 402 when the studio isn't premium; runs after the role check so
+    // non-members still get 401/403 first. See src/lib/auth/entitlement.ts.
+    const premium = await requirePremium(supabase, userId)
+    if (!premium.ok) return premium.response
+
 
     // Reuse the send bucket: this is a cheap per-user inbox action and
     // toggling it in a tight loop has no legitimate use.

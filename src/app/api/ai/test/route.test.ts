@@ -35,6 +35,13 @@ vi.mock('@/lib/auth/account', () => ({
   }),
 }))
 
+vi.mock('@/lib/auth/entitlement', () => ({
+  requirePremium: async () => ({
+    ok: true,
+    entitlement: { plan: 'premium', premium: true, studioId: null, aerelleUserId: null },
+  }),
+}))
+
 vi.mock('@/lib/whatsapp/encryption', () => ({
   decrypt: (value: string) => `plain:${value}`,
 }))
