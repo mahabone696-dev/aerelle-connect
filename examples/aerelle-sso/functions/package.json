@@ -1,0 +1,22 @@
+{
+  "name": "aerelle-sso-functions",
+  "private": true,
+  "description": "Aerelle-side Firebase callable that mints SSO handoff tokens for Aerelle Connect.",
+  "engines": {
+    "node": "20"
+  },
+  "main": "lib/index.js",
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "deploy": "firebase deploy --only functions:mintConnectToken"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.6.0",
+    "firebase-functions": "^6.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}
