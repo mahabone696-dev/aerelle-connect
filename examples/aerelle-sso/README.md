@@ -38,6 +38,47 @@ signing input. Connect caps accepted lifetimes at 600s, pins `iss=aerelle` and
 - `functions/src/index.ts` — the `mintConnectToken` callable: owner check,
   premium gate, mint, return URL.
 - `functions/src/sign-handoff.test.ts` — unit tests for the signer.
+- `functions/src/sync-contacts.ts` — the `syncStudioContacts` callable:
+  owner + premium check, reads `studios/{sid}/members`, and upserts them
+  into Connect (see **Contact sync** below).
+
+To register the second callable, export it from your functions entry
+(`export { syncStudioContacts } from "./sync-contacts";`).
+
+## Contact sync
+
+The second flow pushes a studio's members into Connect's contacts.
+
+```
+Aerelle syncStudioContacts            Aerelle Connect
+(premium owner / scheduler)           POST /api/v1/contacts/sync
+      │ read studios/{sid}/members          │
+      │ map → { external_id: memberId,      │
+      │         phone, name, email }        │
+      │ chunk ≤100 ─ Bearer <API key> ─────▶│ upsert each by external_id
+      │                                     │   (idempotent; adopts an
+      │◀──── { summary, results } ──────────┤    existing phone match)
+```
+
+- **Keyed by `external_id`** (the Aerelle member doc id, contacts migration
+  `071`), so re-syncing is idempotent even if a member's phone changes.
+  First sync of a member whose phone already exists in Connect *adopts* that
+  contact (`status: "linked"`) rather than duplicating it.
+- **Auth** is a scoped Connect API key with `contacts:write`, sent as
+  `Authorization: Bearer <key>` — not the SSO token. Mint it in Connect →
+  Settings → API keys and store it as the `CONNECT_API_KEY` secret.
+- **Batches of 100** (Connect's `MAX_SYNC_BATCH`); members without a phone
+  are skipped (they can't be WhatsApp contacts).
+- **Privacy**: member PII is forwarded at runtime only — never logged, never
+  in source. The callable returns counts, not contact data.
+
+Client trigger is the same shape as the handoff:
+
+```ts
+const sync = httpsCallable(getFunctions(), "syncStudioContacts");
+const { data } = await sync({ studioId });
+// data = { members, synced, skipped, summary: { created, updated, linked, failed } }
+```
 
 ## Wiring it into Aerelle
 
