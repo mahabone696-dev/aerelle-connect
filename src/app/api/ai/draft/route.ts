@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
+import { requirePremium } from '@/lib/auth/entitlement'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { loadAiConfig } from '@/lib/ai/config'
 import { buildConversationContext } from '@/lib/ai/context'
@@ -26,6 +27,14 @@ const t = getT('Api')
 export async function POST(request: Request) {
   try {
     const { supabase, accountId, userId } = await requireRole('agent')
+
+    // Premium gate: the AI reply assistant is an Aerelle Connect premium
+    // feature. requirePremium reads the account's cached entitlement
+    // (aerelle_links, populated at SSO handoff) and returns 402 when the
+    // studio isn't on the premium plan. Runs after the role check so a
+    // non-member still gets 401/403 first, not a billing prompt.
+    const premium = await requirePremium(supabase, userId)
+    if (!premium.ok) return premium.response
 
     const userLimit = checkRateLimit(`ai-draft:${userId}`, RATE_LIMITS.aiDraft)
     if (!userLimit.success) return rateLimitResponse(userLimit)
