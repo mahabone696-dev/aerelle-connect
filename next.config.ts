@@ -76,7 +76,12 @@ const nextConfig: NextConfig = {
   // Emit a self-contained server bundle (.next/standalone) so the
   // Docker image can run without node_modules or the Next CLI.
   // Harmless outside Docker: `next start` keeps working as before.
-  output: "standalone",
+  //
+  // Exception: on Vercel, "standalone" output stops the platform from
+  // generating its own serverless routes, so every path returns a
+  // Vercel-level 404 (NOT_FOUND). Vercel sets VERCEL=1 during the build,
+  // so skip standalone there and let Vercel build normally.
+  output: process.env.VERCEL ? undefined : "standalone",
   experimental: {
     turbopackPluginRuntimeStrategy: "workerThreads",
     cpus: 4,
